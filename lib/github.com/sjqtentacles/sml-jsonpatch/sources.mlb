@@ -1,0 +1,9 @@
+(* Source files for the sml-jsonpatch library, in dependency order.
+   Vendors sml-json (which itself vendors sml-parsec). *)
+
+$(SML_LIB)/basis/basis.mlb
+
+../sml-json/sources.mlb
+
+jsonpatch.sig
+jsonpatch.sml
