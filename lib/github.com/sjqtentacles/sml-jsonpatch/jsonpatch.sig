@@ -22,7 +22,8 @@ signature JSONPATCH =
 sig
   (* Look up the value at a JSON Pointer path within a document.
      `pointerGet doc ""` returns the whole document. `NONE` if the pointer
-     is malformed (doesn't start with `/` and isn't empty) or does not
+     is malformed (doesn't start with `/` and isn't empty, or has a `~` that
+     is not part of `~0` or `~1`) or does not
      address an existing location (missing object key, out-of-range or
      non-numeric array index, indexing into a scalar, etc.). *)
   val pointerGet : Json.json -> string -> Json.json option
@@ -49,7 +50,8 @@ sig
      nonexistent location, `move` where `from` is a proper prefix of
      `path` (moving a value into one of its own children), or a `test`
      operation whose value doesn't deep-equal the document's current value
-     at that path. On failure the whole patch is discarded -- there is no
+     at that path (numbers are equal when numerically equal, so `1` matches
+     `1.0`). On failure the whole patch is discarded -- there is no
      partially-applied result. *)
   val apply : Json.json -> patchOp list -> Json.json option
 end

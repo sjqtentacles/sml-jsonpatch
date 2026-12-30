@@ -14,24 +14,42 @@ struct
      `real`). Object member order is treated as insignificant, matching
      RFC 8259 (objects are unordered maps) and the RFC 6902 `test`
      operation's requirement to pass "despite rearrangement". Arrays are
-     order-sensitive. *)
+     order-sensitive. Numbers compare by value (RFC 6902 section 4.6), so 1
+     equals 1.0. Members that repeat a key are paired in source order. *)
+  fun sortMembers kvs =
+    let
+      fun merge ([], ys) = ys
+        | merge (xs, []) = xs
+        | merge (x :: xs, y :: ys) =
+            if String.<= (#1 x, #1 y) then x :: merge (xs, y :: ys)
+            else y :: merge (x :: xs, ys)
+      fun sort xs =
+        if List.length xs < 2 then xs
+        else
+          let val half = List.length xs div 2
+          in merge (sort (List.take (xs, half)), sort (List.drop (xs, half))) end
+    in sort kvs end
+
+  fun intEqReal (n, r) =
+    Real.isFinite r andalso Real.== (r, Real.realFloor r)
+    andalso Real.toLargeInt IEEEReal.TO_NEGINF r = n
+
   fun jsonEq (a, b) =
     case (a, b) of
         (JNull, JNull) => true
       | (JBool x, JBool y) => x = y
       | (JInt x, JInt y) => x = y
-      | (JReal x, JReal y) => Real.abs (x - y) < 1E~9
+      | (JReal x, JReal y) => Real.== (x, y)
+      | (JInt x, JReal y) => intEqReal (x, y)
+      | (JReal x, JInt y) => intEqReal (y, x)
       | (JStr x, JStr y) => x = y
       | (JArr xs, JArr ys) =>
           List.length xs = List.length ys andalso ListPair.all jsonEq (xs, ys)
       | (JObj xs, JObj ys) =>
           List.length xs = List.length ys
-          andalso List.all
-                    (fn (k, v) =>
-                       case List.find (fn (k2, _) => k2 = k) ys of
-                           SOME (_, v2) => jsonEq (v, v2)
-                         | NONE => false)
-                    xs
+          andalso ListPair.all
+                    (fn ((k, v), (k2, v2)) => k = k2 andalso jsonEq (v, v2))
+                    (sortMembers xs, sortMembers ys)
       | _ => false
 
   (* ---------------------------------------------------------------- *)
@@ -43,31 +61,36 @@ struct
      separator). *)
   fun unescapeToken tok =
     let
-      val n = String.size tok
-      fun go (i, acc) =
-        if i >= n then String.concat (List.rev acc)
-        else if String.sub (tok, i) = #"~" andalso i + 1 < n andalso String.sub (tok, i + 1) = #"0"
-        then go (i + 2, "~" :: acc)
-        else if String.sub (tok, i) = #"~" andalso i + 1 < n andalso String.sub (tok, i + 1) = #"1"
-        then go (i + 2, "/" :: acc)
-        else go (i + 1, String.str (String.sub (tok, i)) :: acc)
-    in go (0, []) end
+      fun go ([], acc) = SOME (String.implode (List.rev acc))
+        | go (#"~" :: #"0" :: rest, acc) = go (rest, #"~" :: acc)
+        | go (#"~" :: #"1" :: rest, acc) = go (rest, #"/" :: acc)
+        | go (#"~" :: _, _) = NONE
+        | go (c :: rest, acc) = go (rest, c :: acc)
+    in go (String.explode tok, []) end
+
+  fun unescapeAll [] = SOME []
+    | unescapeAll (tok :: toks) =
+        case (unescapeToken tok, unescapeAll toks) of
+            (SOME t, SOME ts) => SOME (t :: ts)
+          | _ => NONE
 
   (* "" -> SOME [] (whole document). Otherwise must start with '/'; split on
-     '/' and unescape each token. NONE for malformed pointer syntax. *)
+     '/' and unescape each token. NONE for malformed pointer syntax, which
+     includes a '~' not followed by '0' or '1'. *)
   fun splitPointer "" = SOME []
     | splitPointer p =
         if String.sub (p, 0) <> #"/" then NONE
         else
           case String.fields (fn c => c = #"/") p of
-              "" :: rest => SOME (List.map unescapeToken rest)
+              "" :: rest => unescapeAll rest
             | _ => NONE
 
   (* Reference-token -> array index: "0", or a nonzero digit followed by
      digits (no leading zeros), digits only. NONE otherwise (including "-",
-     which pointerGet correctly treats as "no such element"). *)
+     which pointerGet correctly treats as "no such element"), and for ten
+     digits or more: past any array here, and possibly past a 32-bit int. *)
   fun parseArrayIndex tok =
-    if tok = "" then NONE
+    if tok = "" orelse String.size tok > 9 then NONE
     else if tok = "0" then SOME 0
     else if String.sub (tok, 0) = #"0" then NONE
     else if List.all Char.isDigit (String.explode tok) then Int.fromString tok
@@ -259,7 +282,8 @@ struct
         (case splitPointer path of NONE => NONE | SOME toks => replaceAt (doc, toks, value))
     | applyOne doc (Move {from, path}) =
         (case (splitPointer from, splitPointer path) of
-             (SOME fromToks, SOME pathToks) =>
+             (SOME [], SOME []) => SOME doc (* onto itself: nothing to do *)
+           | (SOME fromToks, SOME pathToks) =>
                if isProperPrefix (fromToks, pathToks) then NONE
                else
                  (case getAt (doc, fromToks) of

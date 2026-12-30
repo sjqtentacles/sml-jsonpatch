@@ -307,6 +307,99 @@ struct
                         "{\"foo\":\"bar\"}",
                         "[{\"op\": \"add\", \"path\": \"/FOO\", \"value\": \"BAR\"}]",
                         "{\"foo\": \"bar\", \"FOO\": \"BAR\"}")
+
+      val () = section "array index too large for an int"
+      val () = Harness.check "11-digit index -> NONE"
+                 (not (isSome (pointerGet (JArr [JInt 1]) "/99999999999")))
+      val () = Harness.check "20-digit index -> NONE"
+                 (not (isSome (pointerGet (JArr [JInt 1]) "/99999999999999999999")))
+      val () = caseErr ("add at an 11-digit index should fail",
+                         "[1]",
+                         "[{\"op\": \"add\", \"path\": \"/99999999999\", \"value\": 1}]")
+      val () = caseErr ("remove below a 20-digit index should fail",
+                         "[1]",
+                         "[{\"op\": \"remove\", \"path\": \"/99999999999999999999/a\"}]")
+      val () = caseOk ("a long digit string is still an object key",
+                        "{\"99999999999\": 1}",
+                        "[{\"op\": \"remove\", \"path\": \"/99999999999\"}]",
+                        "{}")
+
+      val () = section "test compares numbers by value (RFC 6902 section 4.6)"
+      val () = caseOk ("1 equals 1.0",
+                        "{\"a\": 1}",
+                        "[{\"op\": \"test\", \"path\": \"/a\", \"value\": 1.0}]",
+                        "{\"a\": 1}")
+      val () = caseOk ("1.0 equals 1",
+                        "{\"a\": 1.0}",
+                        "[{\"op\": \"test\", \"path\": \"/a\", \"value\": 1}]",
+                        "{\"a\": 1.0}")
+      val () = caseOk ("-20 equals -2e1",
+                        "{\"a\": -20}",
+                        "[{\"op\": \"test\", \"path\": \"/a\", \"value\": -2e1}]",
+                        "{\"a\": -20}")
+      val () = caseOk ("0 equals -0.0",
+                        "{\"a\": 0}",
+                        "[{\"op\": \"test\", \"path\": \"/a\", \"value\": -0.0}]",
+                        "{\"a\": 0}")
+      val () = caseOk ("2^53 equals 9007199254740992.0",
+                        "{\"a\": 9007199254740992}",
+                        "[{\"op\": \"test\", \"path\": \"/a\", \"value\": 9007199254740992.0}]",
+                        "{\"a\": 9007199254740992}")
+      val () = caseOk ("0.1 equals 1e-1",
+                        "{\"a\": 0.1}",
+                        "[{\"op\": \"test\", \"path\": \"/a\", \"value\": 1e-1}]",
+                        "{\"a\": 0.1}")
+      val () = caseErr ("1e-12 differs from 0.0",
+                         "{\"a\": 1e-12}",
+                         "[{\"op\": \"test\", \"path\": \"/a\", \"value\": 0.0}]")
+      val () = caseErr ("1 differs from 1.5",
+                         "{\"a\": 1}",
+                         "[{\"op\": \"test\", \"path\": \"/a\", \"value\": 1.5}]")
+      val () = caseErr ("-1 differs from -1.5",
+                         "{\"a\": -1}",
+                         "[{\"op\": \"test\", \"path\": \"/a\", \"value\": -1.5}]")
+      val () = caseErr ("2^53 + 1 differs from 9007199254740992.0",
+                         "{\"a\": 9007199254740993}",
+                         "[{\"op\": \"test\", \"path\": \"/a\", \"value\": 9007199254740992.0}]")
+      val () = caseErr ("1 differs from 1e300",
+                         "{\"a\": 1}",
+                         "[{\"op\": \"test\", \"path\": \"/a\", \"value\": 1e300}]")
+
+      val () = section "stray ~ in a pointer (RFC 6901 section 3)"
+      val () = Harness.check "~2 -> NONE"
+                 (not (isSome (pointerGet (JObj [("a~2b", JInt 1)]) "/a~2b")))
+      val () = Harness.check "trailing ~ -> NONE"
+                 (not (isSome (pointerGet (JObj [("a~", JInt 1)]) "/a~")))
+      val () = Harness.check "~01 decodes to ~1, not /"
+                 (isSome (pointerGet (JObj [("~1", JInt 1)]) "/~01"))
+      val () = caseErr ("add at a path ending in ~ should fail",
+                         "{}",
+                         "[{\"op\": \"add\", \"path\": \"/x~\", \"value\": 1}]")
+
+      val () = section "test on objects with a repeated key"
+      val () = caseErr ("document repeats, value does not",
+                         "{\"a\": 1, \"a\": 1}",
+                         "[{\"op\": \"test\", \"path\": \"\", \"value\": {\"a\": 1, \"b\": 2}}]")
+      val () = caseErr ("value repeats, document does not",
+                         "{\"a\": 1, \"b\": 2}",
+                         "[{\"op\": \"test\", \"path\": \"\", \"value\": {\"a\": 1, \"a\": 1}}]")
+      val () = caseErr ("repeated key with different second value",
+                         "{\"a\": 1, \"a\": 2}",
+                         "[{\"op\": \"test\", \"path\": \"\", \"value\": {\"a\": 1, \"a\": 3}}]")
+      val () =
+        let val doc = JObj [("a", JInt 1), ("b", JInt 3), ("a", JInt 2)]
+        in Harness.check "an object with a repeated key equals itself"
+             (isSome (apply doc [Test {path = "", value = doc}]))
+        end
+
+      val () = section "move of the whole document onto itself"
+      val () = caseOk ("move \"\" to \"\" has no effect",
+                        "{\"foo\": 1}",
+                        "[{\"op\": \"move\", \"from\": \"\", \"path\": \"\"}]",
+                        "{\"foo\": 1}")
+      val () = caseErr ("move \"\" into a child should fail",
+                         "{\"foo\": 1}",
+                         "[{\"op\": \"move\", \"from\": \"\", \"path\": \"/foo\"}]")
     in
       Harness.run ()
     end

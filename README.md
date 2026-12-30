@@ -149,14 +149,14 @@ examples/
   demo.sml         apply a fixed patch sequence to a fixed document
 test/
   harness.sml      shared assertion harness
-  test.sml         RFC 6901 + RFC 6902 vectors (52 checks)
+  test.sml         RFC 6901 + RFC 6902 vectors (78 checks)
   entry.sml / main.sml
 tools/polybuild  Poly/ML build wrapper
 ```
 
 ## Tests
 
-52 deterministic checks. JSON Pointer: the canonical example document and
+78 deterministic checks. JSON Pointer: the canonical example document and
 lookups from RFC 6901 section 5 ("Examples"), plus malformed-pointer and
 out-of-range negative cases. JSON Patch: a representative subset (~35
 cases) transcribed from the official
